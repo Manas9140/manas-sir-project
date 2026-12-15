@@ -1,5 +1,6 @@
 import express from 'express';
 import http from 'http';
+import https from 'https';
 import { Server } from 'socket.io';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -118,12 +119,50 @@ app.get('/api/health', (req, res) => {
   res.status(200).json({ status: 'ok', message: 'Backend is active and running with Socket.IO' });
 });
 
+// Keep-alive self-ping to prevent Render free-tier 15-minute idle spin-down
+const startKeepAlive = () => {
+  const rawUrl =
+    process.env.KEEP_ALIVE_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    (process.env.RENDER ? 'https://manas-sir-project-7mng.onrender.com' : '');
+  const baseUrl = rawUrl.replace(/\/+$/, '');
+
+  if (!baseUrl) {
+    console.log('[Keep-Alive] Skipped in local environment (set KEEP_ALIVE_URL to enable)');
+    return;
+  }
+
+  const healthUrl = `${baseUrl}/api/health`;
+  const intervalMs = Number(process.env.KEEP_ALIVE_INTERVAL_MS) || 14 * 60 * 1000; // 14 minutes
+  const client = healthUrl.startsWith('https://') ? https : http;
+
+  const ping = () => {
+    const req = client.get(healthUrl, { timeout: 10000 }, (res) => {
+      res.resume(); // Drain response body to free socket
+      console.log(`[Keep-Alive] Ping ${healthUrl} -> ${res.statusCode}`);
+    });
+    req.on('timeout', () => {
+      req.destroy(new Error('Request timed out'));
+    });
+    req.on('error', (err) => {
+      console.warn(`[Keep-Alive] Ping failed: ${err.message}`);
+    });
+  };
+
+  console.log(`[Keep-Alive] Enabled: pinging ${healthUrl} every ${Math.round(intervalMs / 60000)}m`);
+  const timer = setInterval(ping, intervalMs);
+  if (typeof timer.unref === 'function') {
+    timer.unref();
+  }
+};
+
 // Connect DB and Start HTTP & WebSocket Server
 const PORT = process.env.PORT || 5001;
 
 connectDB().then(() => {
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`[Server] Express & Socket.IO server running on http://0.0.0.0:${PORT}`);
+    startKeepAlive();
   });
 }).catch((err) => {
   console.error('[Server Error] Failed to connect DB', err);
