@@ -120,23 +120,46 @@ export const updateLocationApi = async (token, latitude, longitude, addressDetai
 };
 
 /**
+ * Multipart FormData upload helper using XMLHttpRequest.
+ * Expo SDK 57's global fetch (`expo/fetch`) does not support React Native `{ uri, name, type }` FormData parts
+ * and throws "Unsupported FormDataPart implementation", whereas XMLHttpRequest uses RN's native FormData handler.
+ */
+const uploadFormData = (url, method, token, formData) =>
+  new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url);
+    if (token) {
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    }
+    xhr.onload = () => {
+      try {
+        resolve(JSON.parse(xhr.responseText));
+      } catch (e) {
+        reject(new Error(`Invalid server response (${xhr.status})`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network connection error'));
+    xhr.ontimeout = () => reject(new Error('Request timed out'));
+    xhr.send(formData);
+  });
+
+/**
  * Upload Service Request (Customer)
  */
 export const createServiceRequestApi = async (token, requestData) => {
   try {
     const isFormData = requestData && (requestData instanceof FormData || typeof requestData.append === 'function' || Boolean(requestData._parts));
-    const headers = {
-      'Authorization': `Bearer ${token}`,
-    };
-
-    if (!isFormData) {
-      headers['Content-Type'] = 'application/json';
+    if (isFormData) {
+      return await uploadFormData(`${API_BASE_URL}/service-requests`, 'POST', token, requestData);
     }
 
     const res = await fetch(`${API_BASE_URL}/service-requests`, {
       method: 'POST',
-      headers,
-      body: isFormData ? requestData : JSON.stringify(requestData),
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(requestData),
     });
     return await res.json();
   } catch (error) {
@@ -170,14 +193,7 @@ export const updateProfileImageApi = async (token, imageUri) => {
       type: String(type),
     });
 
-    const res = await fetch(`${API_BASE_URL}/auth/profile-image`, {
-      method: 'PUT',
-      headers: {
-        'Authorization': `Bearer ${token}`,
-      },
-      body: formData,
-    });
-    return await res.json();
+    return await uploadFormData(`${API_BASE_URL}/auth/profile-image`, 'PUT', token, formData);
   } catch (error) {
     console.error('updateProfileImageApi error:', error);
     return { success: false, message: error.message || 'Network connection error' };
